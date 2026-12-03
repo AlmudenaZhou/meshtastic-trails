@@ -1,40 +1,43 @@
-<div align="center" markdown="1">
+# meshtastic-trails
 
-<img src=".github/meshtastic_logo.png" alt="Meshtastic Logo" width="80"/>
-<h1>Meshtastic Firmware</h1>
+Follow a GPX route on foot with an **M5Stack Cardputer ADV** and the **Cap LoRa-1262** (SX1262 LoRa + ATGM336H GPS), without a phone.
 
-![GitHub release downloads](https://img.shields.io/github/downloads/meshtastic/firmware/total)
-[![CI](https://img.shields.io/github/actions/workflow/status/meshtastic/firmware/main_matrix.yml?branch=master&label=actions&logo=github&color=yellow)](https://github.com/meshtastic/firmware/actions/workflows/ci.yml)
-[![CLA assistant](https://cla-assistant.io/readme/badge/meshtastic/firmware)](https://cla-assistant.io/meshtastic/firmware)
-[![Fiscal Contributors](https://opencollective.com/meshtastic/tiers/badge.svg?label=Fiscal%20Contributors&color=deeppink)](https://opencollective.com/meshtastic/)
-[![Vercel](https://img.shields.io/static/v1?label=Powered%20by&message=Vercel&style=flat&logo=vercel&color=000000)](https://vercel.com?utm_source=meshtastic&utm_campaign=oss)
-[![MemBrowse](https://membrowse.com/badge.svg)](https://membrowse.com/public/meshtastic/firmware)
+This is the official [Meshtastic firmware](https://github.com/meshtastic/firmware) (`develop` at `0449b1a`, version 2.8.4) with one addition: a **Route** screen. Everything else is plain Meshtastic, so LoRa messaging keeps working with any other Meshtastic device. The original Meshtastic README is in [README-meshtastic.md](README-meshtastic.md). Like Meshtastic, this project is licensed under GPL-3.0.
 
-<a href="https://trendshift.io/repositories/5524" target="_blank"><img src="https://trendshift.io/api/badge/repositories/5524" alt="meshtastic%2Ffirmware | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
+## What it adds
 
-</div>
+- **microSD support on the Cardputer ADV.** Stock Meshtastic does not use the SD card on this board, because it shares the SPI bus with the LoRa radio.
+- **Route screen:**
+  - loads `.gpx` files from `/routes` on the SD card;
+  - draws the route around you (north up), with the distance to the route, distance done / total, distance left and an arrow towards the path;
+  - **off-route alert**: beep, banner and screen wake-up when you are more than 50 m off the route for 30 s. Both values, and the alert itself, can be changed from the device;
+  - works with out-and-back and loop routes, and tells you when you arrive;
+  - **records your track** to `/routes/recordings/` as GPX;
+  - uses the GPS every 5 s while a route is loaded (Meshtastic's default is every 2 minutes).
 
-</div>
+## Quick start
 
-<div align="center">
-	<a href="https://meshtastic.org">Website</a>
-	-
-	<a href="https://meshtastic.org/docs/">Documentation</a>
-</div>
+1. Build the firmware ([docs/BUILD.md](docs/BUILD.md)) or take a release `.bin`.
+2. Copy it to the SD card and install it from [M5Launcher](https://github.com/bmorcelli/Launcher).
+3. **First boot without the SD card**: set the LoRa region and **turn Bluetooth off** (System screen). With the SD card mounted there is not enough memory for Bluetooth (see [docs/DESIGN.md](docs/DESIGN.md#memory)).
+4. Put your routes in `/routes` on the SD card, insert it and choose a route on the Route screen (Enter → *Choose route*).
 
-## Overview
+How to use it on the device: [docs/USAGE.md](docs/USAGE.md).
 
-This repository contains the official device firmware for Meshtastic, an open-source LoRa mesh networking project designed for long-range, low-power communication without relying on internet or cellular infrastructure. The firmware supports various hardware platforms, including ESP32, nRF52, RP2040/RP2350, and Linux-based devices.
+## Documentation
 
-Meshtastic enables text messaging, location sharing, and telemetry over a decentralized mesh network, making it ideal for outdoor adventures, emergency preparedness, and remote operations.
+| Document | Contents |
+|---|---|
+| [docs/USAGE.md](docs/USAGE.md) | Screen, keys, menu, settings, where to get routes, SD card layout |
+| [docs/BUILD.md](docs/BUILD.md) | How to build, install, read the serial log and update to a newer Meshtastic |
+| [docs/DESIGN.md](docs/DESIGN.md) | What changes in Meshtastic, file by file; how the module works; memory; how to change things |
 
-### Get Started
+## Status
 
-- 🔧 **[Building Instructions](https://meshtastic.org/docs/development/firmware/build)** - Learn how to compile the firmware from source.
-- ⚡ **[Flashing Instructions](https://meshtastic.org/docs/getting-started/flashing-firmware/)** - Install or update the firmware on your device.
+Tested in a desktop simulation (out-and-back route, going off and back, arrival, a 40 km route, broken files) and on the device (boots, loads routes, detects the GPS). Not yet tested on a real walk. It is based on Meshtastic's development branch, not on a stable release.
 
-Join our community and help improve Meshtastic! 🚀
+## History
 
-## Stats
-
-![Alt](https://repobeats.axiom.co/api/embed/8025e56c482ec63541593cc5bd322c19d5c0bdcf.svg "Repobeats analytics image")
+1. Meshtastic `0449b1a`, unchanged (history squashed; the full history is in the upstream repository).
+2. Cardputer ADV: microSD support and the Route screen.
+3. This README and the docs.
