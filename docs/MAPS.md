@@ -25,6 +25,7 @@ python3 tools/trails/make_maps.py maps-out routes/my-walk.gpx routes/other.gpx
 - Running it again into the same folder with new routes adds their tiles (overlapping tiles are redrawn).
 - To check the result on a computer: `python3 tools/trails/make_maps.py --preview maps-out 16` writes `maps-out/preview-16.pbm`, one image with all the tiles of that zoom (any image viewer opens PBM).
 - Offline / tests: `--osm data.json` uses an Overpass JSON file instead of downloading.
+- Overpass server: `https://overpass-api.de/api/interpreter` by default. The public servers are sometimes busy (HTTP 502 or 504); the tool retries 4 times, waiting longer each time. To use another one, set `OVERPASS_URL`, for example `OVERPASS_URL=https://overpass.kumi.systems/api/interpreter`.
 
 Copy the **contents** of `maps-out` to `/maps/lines` on the SD card:
 

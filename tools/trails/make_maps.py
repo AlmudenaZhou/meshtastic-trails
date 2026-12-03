@@ -31,7 +31,7 @@ import urllib.request
 
 ZOOMS = range(11, 17)   # the device's 6 scales: zoom 16 (closest) ... 11
 HALF_VIEW_PX = 84       # half of the device's map buffer: half the map square (about 57 px) + margin (24 px)
-OVERPASS = "https://overpass-api.de/api/interpreter"
+OVERPASS = os.environ.get("OVERPASS_URL", "https://overpass-api.de/api/interpreter")  # another server: set OVERPASS_URL
 AGENT = "meshtastic-trails/1.0 (+https://github.com/AlmudenaZhou/meshtastic-trails)"
 
 # Kinds of line and how they are drawn: (width in px, dash on, dash off; 0 = solid)
