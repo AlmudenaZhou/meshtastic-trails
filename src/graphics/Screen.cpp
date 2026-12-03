@@ -89,6 +89,7 @@ extern NicheGraphics::BaseUIEInkDisplay *setupNicheGraphicsBaseUI();
 #include "modules/games/GamesModule.h"
 #endif
 #include "modules/WaypointModule.h"
+#include "modules/RouteModule.h"
 #include "sleep.h"
 #include "target_specific.h"
 extern MessageStore messageStore;
@@ -2210,6 +2211,15 @@ int Screen::handleUIFrameEvent(const UIFrameEvent *event)
 
 // Only the environmental telemetry frame answers SELECT with a menu. A module frame that has none
 // must not claim the press, or every frame matched after it in the dispatch chain is unreachable.
+#if HAS_SCREEN && defined(HAS_ROUTE) && defined(HAS_SDCARD)
+// The visible frame is the route screen (RouteModule)
+static bool isRouteFrame(size_t frame)
+{
+    const MeshModule *module = frame < moduleFrames.size() ? moduleFrames.at(frame) : nullptr;
+    return module != nullptr && module == routeModule;
+}
+#endif
+
 static bool moduleFrameHasMenu(size_t frame)
 {
 #if HAS_TELEMETRY && HAS_SENSOR && !MESHTASTIC_EXCLUDE_ENVIRONMENTAL_SENSOR
@@ -2416,9 +2426,22 @@ int Screen::handleInputEvent(const InputEvent *event)
             } else if ((event->inputEvent == INPUT_BROKER_UP || event->inputEvent == INPUT_BROKER_DOWN) &&
                        this->ui->getUiState()->currentFrame == framesetInfo.positions.home) {
                 cannedMessageModule->LaunchWithDestination(NODENUM_BROADCAST);
+#if HAS_SCREEN && defined(HAS_ROUTE) && defined(HAS_SDCARD)
+            } else if ((event->inputEvent == INPUT_BROKER_UP || event->inputEvent == INPUT_BROKER_DOWN) && routeModule &&
+                       isRouteFrame(this->ui->getUiState()->currentFrame)) {
+                // Up / down on the route screen: zoom the map in / out
+                if (event->inputEvent == INPUT_BROKER_UP)
+                    routeModule->zoomIn();
+                else
+                    routeModule->zoomOut();
+#endif
             } else if (event->inputEvent == INPUT_BROKER_SELECT) {
                 if (this->ui->getUiState()->currentFrame == framesetInfo.positions.home) {
                     menuHandler::homeBaseMenu();
+#if HAS_SCREEN && defined(HAS_ROUTE) && defined(HAS_SDCARD)
+                } else if (routeModule && isRouteFrame(this->ui->getUiState()->currentFrame)) {
+                    routeModule->openMenu();
+#endif
 #if BASEUI_HAS_GAMES
                 } else if (gamesModule && framesetInfo.positions.games != 255 &&
                            this->ui->getUiState()->currentFrame == framesetInfo.positions.games) {

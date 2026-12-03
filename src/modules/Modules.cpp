@@ -66,6 +66,7 @@
 #include "modules/GeofenceModule.h"
 #include "modules/WaypointModule.h"
 #endif
+#include "modules/RouteModule.h"
 #ifdef DMSHELL_TEST_PEER
 #include "modules/DMShellTestModule.h"
 #endif
@@ -202,6 +203,9 @@ void setupModules()
 #if !MESHTASTIC_EXCLUDE_WAYPOINT
     waypointModule = new WaypointModule();
     geofenceModule = new GeofenceModule();
+#endif
+#if HAS_SCREEN && defined(HAS_ROUTE) && defined(HAS_SDCARD)
+    routeModule = new RouteModule();
 #endif
 #if !MESHTASTIC_EXCLUDE_TEXTMESSAGE
     textMessageModule = new TextMessageModule();

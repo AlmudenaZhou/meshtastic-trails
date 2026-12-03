@@ -426,6 +426,11 @@ void setupSDCard()
 {
 #if defined(HAS_SDCARD) && !defined(SDCARD_USE_SOFT_SPI) && !defined(HAS_SD_MMC) && !defined(USE_PICO_SDK)
     concurrency::LockGuard g(spiLock);
+#ifdef SDCARD_SHARES_LORA_SPI
+    // The radio shares the bus: its CS must be high while the SD card starts.
+    pinMode(LORA_CS, OUTPUT);
+    digitalWrite(LORA_CS, HIGH);
+#endif
     SDHandler.begin(SPI_SCK, SPI_MISO, SPI_MOSI);
     if (!SD.begin(SDCARD_CS, SDHandler, SD_SPI_FREQUENCY)) {
         LOG_DEBUG("No SD_MMC card detected");

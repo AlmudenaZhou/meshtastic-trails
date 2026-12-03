@@ -50,6 +50,19 @@
 #define LORA_DIO2 6
 #define LORA_DIO3 RADIOLIB_NC
 
+// Cardputer-Adv microSD: shares the SPI bus (SCK 40, MISO 39, MOSI 14) with the Cap LoRa-1262.
+// Each one has its own CS (SD: G12, LoRa: G5) and every access goes through spiLock.
+#define HAS_SDCARD 1
+#define SPI_SCK LORA_SCK
+#define SPI_MISO LORA_MISO
+#define SPI_MOSI LORA_MOSI
+#define SPI_CS 12
+#define SDCARD_CS SPI_CS
+#define SDCARD_SHARES_LORA_SPI 1
+
+// "Route" screen: follow a GPX from the microSD card (modules/RouteModule)
+#define HAS_ROUTE 1
+
 #define SX126X_CS LORA_CS
 #define SX126X_DIO1 LORA_DIO1
 #define SX126X_BUSY LORA_DIO2
