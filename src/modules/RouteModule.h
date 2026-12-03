@@ -8,6 +8,8 @@
  * - Off-route alert (beep, banner and screen wake-up) when you are more than N meters away for more than
  *   S seconds. It can be turned on/off and tuned from the device itself.
  * - Records the real track to the routes/recordings folder of the SD card.
+ * - Optional background map (streets and paths) from 1-bit tiles in /maps/lines on the SD card,
+ *   prepared on a computer with tools/trails/make_maps.py.
  * - Settings are stored in internal flash (/prefs/route.txt), not on the SD card.
  */
 #include "configuration.h"
@@ -48,6 +50,7 @@ class RouteModule : public MeshModule, public concurrency::OSThread, public Obse
         bool record = true;
         bool reversed = false;
         bool fastGps = true;
+        bool showMap = true;
         uint32_t originalGpsInterval = 0; // 0 = we have not changed it
         std::string route;                // loaded route (to reload it after a reboot)
     } settings;
@@ -58,6 +61,7 @@ class RouteModule : public MeshModule, public concurrency::OSThread, public Obse
     void toggleAlert();
     void toggleRecord();
     void toggleFastGps();
+    void toggleMap();
     void reverseDirection();
     void removeRoute();
     void setMeters(uint32_t m);
@@ -121,6 +125,16 @@ class RouteModule : public MeshModule, public concurrency::OSThread, public Obse
     int32_t recLat = 0, recLon = 0;
     uint32_t recMillis = 0;
     void recordPoint();
+
+    // ---- Background map ----
+    bool mapsAvailable = false; // the SD card has /maps/lines
+    uint8_t *mapBuf = nullptr;  // 1-bit map around the last center, mapBufSide x mapBufSide pixels
+    int16_t mapBufSide = 0;
+    int16_t mapSide = 0; // size of the map square on screen (set by drawFrame)
+    uint8_t mapZoom = 0; // tile zoom of mapBuf (0 = nothing rendered)
+    int32_t mapOx = 0, mapOy = 0; // global pixel of mapBuf's top-left corner
+    void renderMap();
+    void freeMap();
 
     // ---- Fast GPS while a route is loaded ----
     void applyGps();

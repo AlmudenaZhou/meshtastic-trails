@@ -20,13 +20,13 @@ The Cardputer's arrow keys move between Meshtastic screens (left / right). On th
 
 ## The screen
 
-- **Left:** the map, north up. The route is a line, the start a small square and the finish a circle. You are in the center: a triangle pointing where you are heading, or a dot if you are standing still. Without a GPS fix, the map is centered on the start of the route.
+- **Left:** the map, north up. The route is a line, the start a small square and the finish a circle. With background maps on the SD card, streets (solid), tracks and paths (dashed) and rivers (long dashes) are drawn underneath and the route becomes thicker ([MAPS.md](MAPS.md)). You are in the center: a triangle pointing where you are heading, or a dot if you are standing still. Without a GPS fix, the map is centered on the start of the route.
 - **Right**, top to bottom:
   - `Gap 7 m`: distance to the route. It becomes `OFF 120 m`, highlighted, when you are beyond the alert distance. The arrow at the right edge points towards the path (a point about 30 m ahead along the route).
   - `0.7/3.0 km`: distance done along the route / total.
   - `Left 2.3 km`: distance left (`Arrived!` at the end).
   - `Alert 50m 30s` or `Alert OFF`.
-  - `Map 500 m`: map scale (meters from the center to the edge), with `REC` while recording.
+  - `Map 108 m`: map scale (meters from the center to the edge, at your latitude), with `REC` while recording.
 - **Header:** the route name.
 
 ## Menu (Enter)
@@ -37,7 +37,8 @@ The Cardputer's arrow keys move between Meshtastic screens (left / right). On th
 | Distance | Meters off the route before alerting (default 50) |
 | Time | Seconds off the route before alerting (default 30) |
 | Choose route | List of `.gpx` files in `/routes`, then your recordings (newest first) |
-| Scale | Map scale: 100 m to 5 km |
+| Scale | Map scale, 6 steps from about 100 m to 3 km (the exact values depend on the latitude) |
+| Map: ON/OFF | Background map on or off (*no maps on SD* if there is no `/maps/lines`) |
 | Record: ON/OFF | Record your track while a route is loaded |
 | Fast GPS: ON/OFF | GPS every 5 s while a route is loaded (uses more battery) |
 | Reverse direction | Walk the route backwards |
@@ -68,6 +69,7 @@ curl -sS -o my-walk.gpx "$B&lonlats=-3.6265,40.5575|-3.6430,40.5690|-3.6265,40.5
 ```
 /routes/                    your .gpx routes
 /routes/recordings/         recorded tracks: YYYYMMDD-HHMM.gpx (UTC), -2, -3... if the name exists
+/maps/lines/{z}/{x}/{y}.bin  background map tiles (optional, see MAPS.md)
 ```
 
 Recordings add a point every 10 m walked and are always valid GPX, even if the device switches off in the middle. They also show up in *Choose route*, so a recorded walk can be repeated.

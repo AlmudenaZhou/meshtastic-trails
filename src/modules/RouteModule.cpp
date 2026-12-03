@@ -29,6 +29,7 @@ namespace
 constexpr const char *ROUTES_DIR = "/routes";
 constexpr const char *RECORDINGS_DIR = "/routes/recordings";
 constexpr const char *SETTINGS_FILE = "/prefs/route.txt";
+constexpr const char *MAPS_DIR = "/maps/lines"; // 1-bit tiles {z}/{x}/{y}.bin made by tools/trails/make_maps.py
 constexpr uint32_t PERIOD_MS = 2000;          // how often everything is recomputed
 constexpr uint32_t FIX_MAX_AGE_MS = 20000;    // a fix older than this does not count
 constexpr uint32_t REPEAT_ALERT_MS = 120000;  // if you stay off the route, reminder every 2 min
@@ -36,8 +37,29 @@ constexpr uint32_t FAST_GPS_S = 5;            // GPS interval while a route is l
 constexpr uint16_t READ_BLOCK = 2048;         // GPX bytes per loading step
 constexpr float M_PER_DEG_LAT = 110574.0f;
 constexpr float M_PER_DEG_LON_EQUATOR = 111320.0f;
-const uint16_t SCALES[] = {100, 250, 500, 1000, 2500, 5000}; // meters from the center to the edge of the map
-constexpr uint8_t NUM_SCALES = sizeof(SCALES) / sizeof(SCALES[0]);
+// Map scales: each one is a Web Mercator zoom level, so the route and the background map tiles share
+// the same pixels. Scale 0 = zoom 16 (about 1.8 m per pixel at 40 degrees of latitude) ... scale 5 = zoom 11.
+constexpr uint8_t MAX_TILE_ZOOM = 16;
+constexpr uint8_t NUM_SCALES = 6;
+constexpr int16_t MAP_MARGIN = 24;   // extra pixels rendered around the visible map, so small moves need no SD reads
+constexpr int16_t TILE = 256;        // tile size in pixels
+constexpr int16_t TILE_ROW_BYTES = 32; // one 1-bit tile row
+constexpr int16_t DEFAULT_MAP_SIDE = 110; // map square on the Cardputer's screen, used before the first draw
+
+// Meters per pixel at a tile zoom and latitude (Web Mercator)
+float metersPerPixel(uint8_t z, int32_t lat)
+{
+    return 156543.03392f * cosf(lat * 1e-7f * (float)M_PI / 180.0f) / (float)(1UL << z);
+}
+
+// Global Web Mercator pixel coordinates at tile zoom z
+void mercator(int32_t lat, int32_t lon, uint8_t z, double &x, double &y)
+{
+    const double n = 256.0 * (double)(1UL << z);
+    x = (lon * 1e-7 + 180.0) / 360.0 * n;
+    const double s = sin(lat * 1e-7 * M_PI / 180.0);
+    y = (0.5 - log((1 + s) / (1 - s)) / (4 * M_PI)) * n;
+}
 
 const char REC_HEADER[] = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
                           "<gpx version=\"1.1\" creator=\"Cardputer Route\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n"
@@ -171,6 +193,7 @@ int32_t RouteModule::runOnce()
         {
             concurrency::LockGuard g(spiLock);
             sdOk = SD.cardType() != CARD_NONE;
+            mapsAvailable = sdOk && SD.exists(MAPS_DIR);
         }
         loadSettings();
         // If a route was loaded before switching off, load it again
@@ -211,7 +234,19 @@ int32_t RouteModule::runOnce()
             screen->showNumberPicker("Seconds off route", 30000, 3, false, [](uint32_t v) { routeModule->setSeconds(v); });
             break;
         case Menu::Zoom: {
-            static const char *options[] = {"100 m", "250 m", "500 m", "1 km", "2.5 km", "5 km"};
+            // Labels: meters from the center to the edge of the map, at the current latitude
+            static char labels[NUM_SCALES][12];
+            static const char *options[NUM_SCALES];
+            const int32_t la = hasFix ? myLat : (numPoints ? lat[0] : 405000000);
+            const int16_t side = mapSide ? mapSide : DEFAULT_MAP_SIDE;
+            for (uint8_t i = 0; i < NUM_SCALES; i++) {
+                const float m = (side / 2.0f) * metersPerPixel(MAX_TILE_ZOOM - i, la);
+                if (m < 1000)
+                    snprintf(labels[i], sizeof(labels[i]), "%d m", (int)lroundf(m / 10) * 10);
+                else
+                    snprintf(labels[i], sizeof(labels[i]), "%.1f km", m / 1000.0f);
+                options[i] = labels[i];
+            }
             graphics::BannerOverlayOptions b;
             b.message = "Map scale";
             b.optionsArrayPtr = options;
@@ -239,6 +274,7 @@ int32_t RouteModule::runOnce()
         update();
         checkOffRoute();
         recordPoint();
+        renderMap();
     }
     return PERIOD_MS;
 }
@@ -255,15 +291,16 @@ void RouteModule::requestMenu(Menu m)
 
 void RouteModule::openMenu()
 {
-    enum Opt { Back, Alert, Meters, Seconds, Choose, Zoom, Record, FastGps, Reverse, Remove };
-    static char txtAlert[24], txtMeters[24], txtSeconds[24], txtRecord[24], txtGps[24];
+    enum Opt { Back, Alert, Meters, Seconds, Choose, Zoom, MapOpt, Record, FastGps, Reverse, Remove };
+    static char txtAlert[24], txtMeters[24], txtSeconds[24], txtRecord[24], txtGps[24], txtMap[24];
     snprintf(txtAlert, sizeof(txtAlert), "Alert: %s", settings.alertOn ? "ON" : "OFF");
     snprintf(txtMeters, sizeof(txtMeters), "Distance: %u m", settings.alertMeters);
     snprintf(txtSeconds, sizeof(txtSeconds), "Time: %u s", settings.alertSeconds);
     snprintf(txtRecord, sizeof(txtRecord), "Record: %s", settings.record ? "ON" : "OFF");
     snprintf(txtGps, sizeof(txtGps), "Fast GPS: %s", settings.fastGps ? "ON" : "OFF");
-    static const char *options[10];
-    static int values[10];
+    snprintf(txtMap, sizeof(txtMap), "Map: %s", !mapsAvailable ? "no maps on SD" : (settings.showMap ? "ON" : "OFF"));
+    static const char *options[12];
+    static int values[12];
     int n = 0;
     options[n] = "Back";
     values[n++] = Back;
@@ -277,6 +314,8 @@ void RouteModule::openMenu()
     values[n++] = Choose;
     options[n] = "Scale";
     values[n++] = Zoom;
+    options[n] = txtMap;
+    values[n++] = MapOpt;
     options[n] = txtRecord;
     values[n++] = Record;
     options[n] = txtGps;
@@ -309,6 +348,9 @@ void RouteModule::openMenu()
             break;
         case Zoom:
             routeModule->requestMenu(Menu::Zoom);
+            break;
+        case MapOpt:
+            routeModule->toggleMap();
             break;
         case Record:
             routeModule->toggleRecord();
@@ -355,6 +397,20 @@ void RouteModule::toggleFastGps()
     screen->showSimpleBanner(settings.fastGps ? "GPS every 5 s with route" : "Normal GPS", 2000);
 }
 
+void RouteModule::toggleMap()
+{
+    if (!mapsAvailable) {
+        screen->showSimpleBanner("No maps in /maps/lines", 2500);
+        return;
+    }
+    settings.showMap = !settings.showMap;
+    if (!settings.showMap)
+        freeMap();
+    saveSettings();
+    setIntervalFromNow(20); // render now
+    screen->showSimpleBanner(settings.showMap ? "Background map: ON" : "Background map: OFF", 2000);
+}
+
 void RouteModule::setMeters(uint32_t m)
 {
     if (m < 10)
@@ -383,6 +439,7 @@ void RouteModule::setZoom(uint8_t z)
 {
     settings.zoom = std::min<uint8_t>(z, NUM_SCALES - 1);
     saveSettings();
+    setIntervalFromNow(20); // render the map at the new scale
 }
 
 void RouteModule::zoomIn()
@@ -390,6 +447,7 @@ void RouteModule::zoomIn()
     if (settings.zoom > 0) {
         settings.zoom--;
         saveSettings();
+        setIntervalFromNow(20);
     }
 }
 
@@ -398,6 +456,7 @@ void RouteModule::zoomOut()
     if (settings.zoom + 1 < NUM_SCALES) {
         settings.zoom++;
         saveSettings();
+        setIntervalFromNow(20);
     }
 }
 
@@ -498,6 +557,7 @@ void RouteModule::freeRoute()
     offSince = 0;
     alerted = false;
     arrived = false;
+    freeMap();
 }
 
 void RouteModule::startLoad(const std::string &file)
@@ -954,6 +1014,8 @@ void RouteModule::loadSettings()
             settings.reversed = atoi(v) != 0;
         else if (!strcmp(k, "fastgps"))
             settings.fastGps = atoi(v) != 0;
+        else if (!strcmp(k, "map"))
+            settings.showMap = atoi(v) != 0;
         else if (!strcmp(k, "gpsorig"))
             settings.originalGpsInterval = strtoul(v, nullptr, 10);
         else if (!strcmp(k, "route"))
@@ -969,10 +1031,88 @@ void RouteModule::saveSettings()
     File f = FSCom.open(SETTINGS_FILE, FILE_O_WRITE);
     if (!f)
         return;
-    f.printf("alert=%d\nmeters=%u\nseconds=%u\nzoom=%u\nrecord=%d\nreversed=%d\nfastgps=%d\ngpsorig=%lu\nroute=%s\n",
+    f.printf("alert=%d\nmeters=%u\nseconds=%u\nzoom=%u\nrecord=%d\nreversed=%d\nfastgps=%d\nmap=%d\ngpsorig=%lu\nroute=%s\n",
              settings.alertOn, settings.alertMeters, settings.alertSeconds, settings.zoom, settings.record, settings.reversed,
-             settings.fastGps, (unsigned long)settings.originalGpsInterval, settings.route.c_str());
+             settings.fastGps, settings.showMap, (unsigned long)settings.originalGpsInterval, settings.route.c_str());
     f.close();
+}
+
+// ======================================================================
+// Background map
+// ======================================================================
+//
+// Tiles: /maps/lines/{z}/{x}/{y}.bin, Web Mercator, 256 x 256 pixels, 1 bit per pixel (32 bytes per row,
+// most significant bit = leftmost pixel), 8192 bytes. A missing file means an empty tile. They are made on a
+// computer by tools/trails/make_maps.py, so nothing has to be decoded here.
+//
+// The visible map plus a margin is copied from the tiles into mapBuf (about 2.6 KB) every PERIOD_MS, and only
+// when you have moved more than half the margin or the scale changed. drawFrame copies mapBuf to the screen,
+// shifted by the movement since the last render, so the SD card is not read on every frame.
+
+void RouteModule::freeMap()
+{
+    free(mapBuf);
+    mapBuf = nullptr;
+    mapBufSide = 0;
+    mapZoom = 0;
+}
+
+void RouteModule::renderMap()
+{
+    if (!settings.showMap || !mapsAvailable || load != Load::Ready || numPoints < 2)
+        return;
+    const uint8_t z = MAX_TILE_ZOOM - settings.zoom;
+    const int16_t side = mapSide ? mapSide : DEFAULT_MAP_SIDE;
+    const int16_t B = side + 2 * MAP_MARGIN;
+    double gx, gy;
+    mercator(hasFix ? myLat : lat[0], hasFix ? myLon : lon[0], z, gx, gy);
+    const int32_t ox = (int32_t)floor(gx) - B / 2;
+    const int32_t oy = (int32_t)floor(gy) - B / 2;
+    if (mapBuf && mapZoom == z && mapBufSide == B && abs(ox - mapOx) < MAP_MARGIN / 2 && abs(oy - mapOy) < MAP_MARGIN / 2)
+        return; // what we have still covers the screen
+    const int16_t stride = (B + 7) / 8;
+    if (!mapBuf || mapBufSide != B) {
+        freeMap();
+        mapBuf = (uint8_t *)malloc(stride * B);
+        if (!mapBuf) {
+            LOG_WARN("Route: no memory for the background map");
+            return;
+        }
+        mapBufSide = B;
+    }
+    memset(mapBuf, 0, stride * B);
+
+    char path[48];
+    uint8_t row[TILE_ROW_BYTES];
+    for (int32_t ty = oy / TILE; ty <= (oy + B - 1) / TILE; ty++) {
+        for (int32_t tx = ox / TILE; tx <= (ox + B - 1) / TILE; tx++) {
+            snprintf(path, sizeof(path), "%s/%u/%ld/%ld.bin", MAPS_DIR, z, (long)tx, (long)ty);
+            const int32_t r0 = std::max<int32_t>(oy, ty * TILE), r1 = std::min<int32_t>(oy + B - 1, ty * TILE + TILE - 1);
+            const int32_t c0 = std::max<int32_t>(ox, tx * TILE), c1 = std::min<int32_t>(ox + B - 1, tx * TILE + TILE - 1);
+            concurrency::LockGuard g(spiLock);
+            File f = SD.open(path, FILE_READ);
+            if (!f)
+                continue; // empty tile
+            if (f.size() == (size_t)TILE * TILE_ROW_BYTES && f.seek((r0 - ty * TILE) * TILE_ROW_BYTES)) {
+                for (int32_t r = r0; r <= r1; r++) {
+                    if (f.read(row, TILE_ROW_BYTES) != TILE_ROW_BYTES)
+                        break;
+                    uint8_t *dst = mapBuf + (r - oy) * stride;
+                    for (int32_t c = c0; c <= c1; c++) {
+                        const int32_t px = c - tx * TILE;
+                        if (row[px >> 3] & (0x80 >> (px & 7))) {
+                            const int32_t bx = c - ox;
+                            dst[bx >> 3] |= 0x80 >> (bx & 7);
+                        }
+                    }
+                }
+            }
+            f.close();
+        }
+    }
+    mapZoom = z;
+    mapOx = ox;
+    mapOy = oy;
 }
 
 // ======================================================================
@@ -1027,16 +1167,43 @@ void RouteModule::drawFrame(OLEDDisplay *display, OLEDDisplayUiState *state, int
 
     // ---- Map (north up) ----
     const int16_t side = std::min<int16_t>(H - top - 1, W / 2);
+    if (side != mapSide) {
+        mapSide = side; // the map buffer depends on it
+        setIntervalFromNow(20);
+    }
     const int16_t mx = x, my = top;
     const int16_t cx = mx + side / 2, cy = my + side / 2;
     display->drawRect(mx, my, side, side);
-    const float scale = (side / 2.0f - 2) / SCALES[settings.zoom]; // pixels per meter
 
     const bool centered = hasFix;
     // Without a fix: center on the start of the route
     const int32_t cLat = centered ? myLat : lat[0];
     const int32_t cLon = centered ? myLon : lon[0];
+    const uint8_t tileZoom = MAX_TILE_ZOOM - settings.zoom;
+    const float mpp = metersPerPixel(tileZoom, cLat);
+    const float scale = 1.0f / mpp; // pixels per meter
     const Proj p(cLat, cLon);
+
+    // Background map (under everything else), shifted by the movement since it was rendered
+    const bool withMap = settings.showMap && mapBuf && mapZoom == tileZoom;
+    if (withMap) {
+        double gx, gy;
+        mercator(cLat, cLon, tileZoom, gx, gy);
+        const int32_t dx = (int32_t)floor(gx) - side / 2 - mapOx;
+        const int32_t dy = (int32_t)floor(gy) - side / 2 - mapOy;
+        const int16_t stride = (mapBufSide + 7) / 8;
+        for (int16_t j = 1; j < side - 1; j++) {
+            const int32_t by = j + dy;
+            if (by < 0 || by >= mapBufSide)
+                continue;
+            const uint8_t *src = mapBuf + by * stride;
+            for (int16_t i = 1; i < side - 1; i++) {
+                const int32_t bx = i + dx;
+                if (bx >= 0 && bx < mapBufSide && (src[bx >> 3] & (0x80 >> (bx & 7))))
+                    display->setPixel(mx + i, my + j);
+            }
+        }
+    }
     float px0 = 0, py0 = 0;
     for (uint16_t i = 0; i < numPoints; i++) {
         float ex, ey;
@@ -1044,8 +1211,13 @@ void RouteModule::drawFrame(OLEDDisplay *display, OLEDDisplayUiState *state, int
         const float px1 = cx + ex * scale, py1 = cy - ey * scale;
         if (i > 0) {
             float a = px0, b = py0, c = px1, e = py1;
-            if (clipLine(a, b, c, e, mx + 1, my + 1, mx + side - 2, my + side - 2))
+            if (clipLine(a, b, c, e, mx + 1, my + 1, mx + side - 3, my + side - 3)) {
                 display->drawLine((int16_t)a, (int16_t)b, (int16_t)c, (int16_t)e);
+                if (withMap) { // thicker route, so it stands out from the streets
+                    display->drawLine((int16_t)a + 1, (int16_t)b, (int16_t)c + 1, (int16_t)e);
+                    display->drawLine((int16_t)a, (int16_t)b + 1, (int16_t)c, (int16_t)e + 1);
+                }
+            }
         }
         px0 = px1;
         py0 = py1;
@@ -1147,7 +1319,7 @@ void RouteModule::drawFrame(OLEDDisplay *display, OLEDDisplayUiState *state, int
         snprintf(t, sizeof(t), "Alert OFF");
     line(t);
 
-    shortDist(d2, sizeof(d2), SCALES[settings.zoom]);
+    shortDist(d2, sizeof(d2), (side / 2.0f) * mpp);
     snprintf(t, sizeof(t), "Map %s%s", d2, (settings.record && !recordFile.empty()) ? " REC" : "");
     line(t);
 }

@@ -13,6 +13,7 @@ All changes are on top of Meshtastic `0449b1a` (`develop`, 2.8.4).
 | `src/modules/Modules.cpp` | Creates `RouteModule` |
 | `src/graphics/Screen.cpp` | On the Route screen, Up/Down zoom the map and Enter opens its menu |
 | `src/modules/RouteModule.h`, `.cpp` | New: the whole Route screen |
+| `tools/trails/make_maps.py` | New: makes the background map tiles on a computer ([MAPS.md](MAPS.md)) |
 
 Nothing else in Meshtastic is touched. Every change is behind `HAS_ROUTE` / `HAS_SDCARD`, so other boards build exactly as upstream.
 
@@ -38,7 +39,7 @@ The Cardputer ADV has an ESP32-S3 with 8 MB of flash and **no PSRAM**.
 
 - With the SD card mounted, about **71 KB** of heap are left after boot.
 - If Bluetooth is on, it fails to allocate (`BLE_INIT: Malloc failed`), then LoRa encryption fails (`esp-aes: Failed to allocate memory`) and the device reboot-loops at the welcome screen. That is why Bluetooth must be off when the SD card is inserted.
-- The Route screen itself uses: the route (2000 points max: 2 × 4 bytes per point while loading, plus 4 bytes per point for cumulative distances once loaded, so up to 24 KB), a 2 KB read buffer on the stack while loading, and small fixed state. Arrays are shrunk to the real number of points after loading.
+- The Route screen itself uses: the route (2000 points max: 2 × 4 bytes per point while loading, plus 4 bytes per point for cumulative distances once loaded, so up to 24 KB), a 2 KB read buffer on the stack while loading, the background map buffer (about 3.2 KB, only with maps) and small fixed state. Arrays are shrunk to the real number of points after loading.
 - Any new feature must keep this in mind: avoid big buffers, read from the SD card in small pieces, and free memory when the route is removed.
 
 ## How `RouteModule` works
@@ -51,7 +52,7 @@ The Cardputer ADV has an ESP32-S3 with 8 MB of flash and **no PSRAM**.
 2. Opens a pending menu, if any (menus are requested from banner callbacks and opened here, see *Menus* below).
 3. While a GPX is loading, reads one 2 KB block and returns after 5 ms, so loading never blocks the radio or the screen.
 4. Applies the GPS interval (`applyGps`).
-5. With a route ready: `update()` (position on the route), `checkOffRoute()` (alerts) and `recordPoint()` (recording).
+5. With a route ready: `update()` (position on the route), `checkOffRoute()` (alerts), `recordPoint()` (recording) and `renderMap()` (background map, see [MAPS.md](MAPS.md)).
 
 ### Loading a GPX (`startLoad`, `loadStep`, `processTag`, `addPoint`, `finishLoad`)
 
@@ -92,6 +93,7 @@ zoom=2
 record=1
 reversed=0
 fastgps=1
+map=1
 gpsorig=0
 route=/routes/my-walk.gpx
 ```
@@ -100,6 +102,8 @@ route=/routes/my-walk.gpx
 
 - Meshtastic's BaseUI draws on an `OLEDDisplay`-compatible 1-bit buffer, also on the Cardputer's 240×135 TFT. `FONT_SMALL` is 19 px tall there, so the right column uses the same line spacing as the rest of Meshtastic (`getTextPositions`) and fits 5 lines; lines that would fall below the screen are skipped.
 - The map is a square on the left, as tall as the space below the header. Route segments are clipped to it (Liang-Barsky).
+- Map scales are Web Mercator zoom levels (16 to 11): pixels per meter = 1 / (156543.03 × cos(latitude) / 2^zoom). That way the route, drawn in local meters, and the map tiles share exactly the same pixels.
+- The background map buffer is copied first (with `setPixel`), then the route (2 px wide when there is a map), the start/finish marks and your position.
 
 ### Menus
 
@@ -111,7 +115,9 @@ Meshtastic's banner callbacks are plain function pointers and cannot capture var
 |---|---|
 | Default alert distance / time | `Settings` in `RouteModule.h` |
 | Reminder interval, GPS interval with a route, fix timeout | Constants at the top of `RouteModule.cpp` (`REPEAT_ALERT_MS`, `FAST_GPS_S`, `FIX_MAX_AGE_MS`) |
-| Map scales | `SCALES` in `RouteModule.cpp` and the labels in the `Menu::Zoom` case of `runOnce` |
+| Map scales | `MAX_TILE_ZOOM` and `NUM_SCALES` in `RouteModule.cpp` (they must match `ZOOMS` in `make_maps.py`) |
+| What the map shows | `kind()`, `STYLE` and `BY_ZOOM` in `tools/trails/make_maps.py` |
+| How often the map is re-read | `MAP_MARGIN` in `RouteModule.cpp` (and `HALF_VIEW_PX` in `make_maps.py`) |
 | Max points / spacing | `MAX_POINTS` in `RouteModule.h`, initial `spacing` in `startLoad` (memory: 12 bytes per point) |
 | Folders on the SD card | `ROUTES_DIR`, `RECORDINGS_DIR` |
 | Alert tones | `strongTone` / `softTone` in `alert()` (RTTTL) |
@@ -129,5 +135,6 @@ What was checked in the desktop simulation (module code compiled on a PC with mo
 - Reversing the route, reboot (route and direction restored), removing the route (GPS interval restored).
 - A 40 km route (simplified to about 1000 points, 40 m spacing), a GPX with only `<rtept>`, an empty GPX and broken files.
 - The screen never draws outside the map square.
+- Background map (pictures of the simulated screen checked by eye): streets of a test grid line up with the route at every scale; walking 600 m at the closest scale re-reads the tiles 24 times; between reads the map moves with you; turning the map off frees the buffer; far from any tile the map is empty; no memory errors (AddressSanitizer).
 
 On the device: boots with the SD card (Bluetooth off), lists and loads routes, detects the GPS. Still to do: a real walk.
